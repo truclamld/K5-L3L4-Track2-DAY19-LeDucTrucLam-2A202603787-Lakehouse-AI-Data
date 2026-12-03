@@ -155,7 +155,7 @@ def run_time_travel_proof(warehouse_dir: Optional[Path] = None) -> Dict[str, Any
 # MILESTONE 2 (Core · 15m): Direct Path (Read-Only) vs. Catalog Read/Write
 # =============================================================================
 def run_direct_vs_catalog_drill(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """TODO 3: Contrast reading directly by file path (read-only) vs. reading & writing
+    """DONE 3: Contrast reading directly by file path (read-only) vs. reading & writing
     atomically through LocalIcebergCatalog.
 
     Expected return keys:
@@ -203,7 +203,7 @@ def run_direct_vs_catalog_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
 # MILESTONE 3 (Core · 20m — Primary Grading Proof): Delete-But-Still-There
 # =============================================================================
 def run_delete_but_still_there_drill(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """TODO 4: Prove that logical DELETE only hides a recalled chunk from the latest snapshot
+    """DONE 4: Prove that logical DELETE only hides a recalled chunk from the latest snapshot
     while keeping it readable in prior snapshots and physically on disk until BOTH
     `expire_snapshots(keep_last=1)` AND `remove_orphan_files()` run.
 
@@ -219,15 +219,80 @@ def run_delete_but_still_there_drill(warehouse_dir: Optional[Path] = None) -> Di
            (`prior_snapshot_readable_after_expire == False`), and verify `recall_file.exists()` is STILL True!
         6. Call `table.remove_orphan_files()` -> verify `physical_file_exists_after_orphan_cleanup == False`.
     """
+
+    #1. Create table 'logix.policy_chunks', append `logix_corpus_v1.json`.
+    base_dir = Path(warehouse_dir) if warehouse_dir else Path(tempfile.mkdtemp())
+    catalog = LocalIcebergCatalog(base_dir)
+
+    table = catalog.create_table("logix.policy_chunks", format_version=2)
+
+    path = RAW_DATA_DIR / "logix_corpus_v1.json"
+    with open(path, encoding="utf-8") as f:
+        rows = json.load(f)
+
+    snap, _ = table.append_rows(rows)
+
+    #2. Append `logix_recalled_chunk.json` (`CHUNK-RECALL-01`) in its own commit -> `(snap_before_delete, recall_file)`.
+    recall_dir = RAW_DATA_DIR / "logix_recalled_chunk.json"
+    with open(recall_dir, encoding="utf-8") as f:
+        recall_rows = json.load(f)
+
+    snap_before_delete, recall_file = table.append_rows(recall_rows)
+
+    #3. Call `table.logical_delete(['CHUNK-RECALL-01'])` -> `snap_after_delete`.
+    table.logical_delete(['CHUNK-RECALL-01'])
+
+
+    """
+    4. Verify:
+           - `present_in_latest` is False
+           - `present_in_prior_snapshot` is True (via Time Travel on `snap_before_delete`)
+           - `physical_file_exists_after_delete` is True (`recall_file.exists()`)
+    """
+    current_rows = table.read_rows()
+    rows_before_delete = table.read_rows(snapshot_id=snap_before_delete)
+    present_in_latest = False
+    present_in_prior_snapshot = False
+
+    for row in current_rows:
+        if row["chunk_id"] == 'CHUNK-RECALL-01':
+            present_in_latest = True
+            break
+
+    for row in rows_before_delete:
+        if row["chunk_id"] == 'CHUNK-RECALL-01':
+            present_in_prior_snapshot = True
+            break
+
+    physical_file_exists_after_delete = recall_file.exists()
+
+    """
+    5. Call `table.expire_snapshots(keep_last=1)` -> check reading `snap_before_delete` raises KeyError
+           (`prior_snapshot_readable_after_expire == False`), and verify `recall_file.exists()` is STILL True!
+    """
+    table.expire_snapshots(keep_last=1)
+    try:
+        table.read_rows(snapshot_id=snap_before_delete)
+    except KeyError:
+        prior_snapshot_readable_after_expire = False
+    else:
+        prior_snapshot_readable_after_expire = True
+
+    physical_file_exists_after_expire_before_orphan = recall_file.exists()
+
+    #6. Call `table.remove_orphan_files()` -> verify `physical_file_exists_after_orphan_cleanup == False`.
+    removed_orphan_files = table.remove_orphan_files()
+    physical_file_exists_after_orphan_cleanup = recall_file.exists()
+
     _ = warehouse_dir
     return {
-        "present_in_latest": True,
-        "present_in_prior_snapshot": False,
-        "physical_file_exists_after_delete": False,
-        "prior_snapshot_readable_after_expire": True,
-        "physical_file_exists_after_expire_before_orphan": False,
-        "physical_file_exists_after_orphan_cleanup": True,
-        "removed_orphan_files": [],
+        "present_in_latest": present_in_latest,
+        "present_in_prior_snapshot": present_in_prior_snapshot,
+        "physical_file_exists_after_delete": physical_file_exists_after_delete,
+        "prior_snapshot_readable_after_expire": prior_snapshot_readable_after_expire,
+        "physical_file_exists_after_expire_before_orphan": physical_file_exists_after_expire_before_orphan,
+        "physical_file_exists_after_orphan_cleanup": physical_file_exists_after_orphan_cleanup,
+        "removed_orphan_files": removed_orphan_files,
     }
 
 
