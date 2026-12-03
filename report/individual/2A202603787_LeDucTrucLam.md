@@ -76,13 +76,28 @@ Test: ```python lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k m4 -v`
 
 Log: [pytest-core.txt](../../lab/results/pytest-core.txt)
 
+Lần gọi đầu tiên, danh sách vector hiện tại đang rỗng, nên các chunk đều chưa có vector liên kết. Có tổng cộng 8 chunk trong dữ liệu nên 8 vector tương ứng được tạo với chunk hash tạo từ text của chunk, model ID của embed model và dimension của embed model.
+
+Lần gọi thứ 2, danh sách đã có vector liên kết. Trong v2, có 2 chunk có nội dung text thay đổi. Nội dung text mới khiến chunk hash bị thay đổi so với chunk hash cũ, khiến key vector không còn khớp (không tìm thấy trong seen key). Do vậy 2 vector mới đã được tạo lại với hash mới cho 2 chunk này.
+
+Lần gọi thứ 3, cùng dữ liệu v2, nhưng dimension bị thay đổi từ 64 lên 128. Điều này khiến toàn bộ key của các vector mới bị thay đổi so với vector cũ, do dimension là 1 thành phần trong key. Bộ embed thay toàn bộ vector cũ với key cũ thành vector mới theo dimension mới (8 vector).
 
 
 ### M5 — Partition Pruning
 
 _Ghi hành vi quan sát được, lệnh kiểm tra, commit và đường dẫn log. Giải thích bằng kết quả của bạn: Plan có 4 file, bỏ qua ít nhất 2 file và trả đúng CHUNK-COD-01A, CHUNK-COD-01B._
 
+Commit: fad2757
 
+Test: ```python lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k m5 -v```
+
+Log: [pytest-core.txt](../../lab/results/pytest-core.txt)
+
+Đầu tiên, các chunk được nhóm lại theo các depot ID như `HN-CG`, tạo thành 4 nhóm chunk tương đương 4 depot ID đặc trưng. Khi insert vào table, cả cụm nhóm được insert vào, tạo ra 4 file dữ liệu theo các nhóm.
+
+Bộ lọc được đặt là depot "HN-CG" và region "HN". Khi quét qua các file, hệ thống bỏ qua các depot ID khác là "HN-DD", "SG-Q1" và "DN-HC", do vậy 3 file dữ liệu tương ứng bị bỏ qua, chỉ có đúng 1 file có depot ID là "HN-CG" được mở.
+
+Khi mở file dữ liệu của depot ID, hệ thống tiếp tục tìm kiếm các chunk có tiền tố region bắt đầu bằng "HN". Cả 2 chunk `CHUNK-COD-01A` và `CHUNK-COD-01B` của depot ID "HN-CG" đều có region bắt đầu bằng HN ("HN-NORTH"), nên hệ thống trả về 2 chunk này.
 
 ### Stretch S1: v2→v3 (tùy chọn, +5)
 
@@ -92,16 +107,28 @@ Không thực hiện.
 
 ## 4. Quyết định kỹ thuật
 
-Chọn một quyết định ảnh hưởng kết quả, giải thích đầu vào/đầu ra và đánh đổi. Phân biệt khái niệm production với phần engine mô phỏng.
+_Chọn một quyết định ảnh hưởng kết quả, giải thích đầu vào/đầu ra và đánh đổi. Phân biệt khái niệm production với phần engine mô phỏng._
+
+Trong milestone 3, việc delete theo logic là lựa chọn chuẩn trong quá trình xử lý xoá dữ liệu. Khi dữ liệu bị xoá, dữ liệu sẽ tạm thời bị ẩn khỏi snapshot mới những vẫn tồn tại trên storage. Việc này sẽ giúp giảm thiểu nguy cơ xoá nhầm hay đảm bảo trường hợp cần khôi phục 1 số dữ liệu nhất định, có thể restore lại qua snapshot cũ.
+
+Đánh đổi lại là việc dữ liệu cũ không còn sử dụng bị dồn lại có thể tiêu tốn tài nguyên lưu trữ và nguy cơ lộ lọt nếu database không được bảo mật đúng. Cần có thêm cơ chế bảo mật cả dữ liệu cũ lẫn mới để tránh lộ lọt, đồng thời có cơ chế dọn dẹp định kỳ để giải phóng tài nguyên lưu trữ.
 
 ## 5. Khó khăn và cách xử lý
 
-Ghi lỗi thực tế, cách tái hiện, sửa đổi và kiểm tra lại.
+_Ghi lỗi thực tế, cách tái hiện, sửa đổi và kiểm tra lại._
+
+Trong milestone 4, khi append vào danh sách các embed vector, mình chỉ append mỗi chunk mà quên không append key và chính vector. Test xảy ra lỗi khi không đọc được model_id và dimension. Nhờ kiểm tra kỹ lại cấu trúc của 1 vector, mình đã chỉnh sửa lại cho append 1 dictionary gồm chunk, các key gồm chunk hash, model ID, dimension, và chính vector. Chạy pytest đã cho kết quả pass.
 
 ## 6. Tự đánh giá và sử dụng AI
 
-Đối chiếu từng CP với docs/RUBRIC.md, nêu phần chưa đạt. Ghi công cụ AI, mục đích sử dụng và việc bạn đã tự kiểm chứng.
+_Đối chiếu từng CP với docs/RUBRIC.md, nêu phần chưa đạt. Ghi công cụ AI, mục đích sử dụng và việc bạn đã tự kiểm chứng._
+
+Toàn bộ checkpoint trong rubric đã được hoàn thành về mặt kỹ thuật. Phần báo cáo có thể có thiếu sót liên quan đến các nội dung giải thích kết quả và cách diễn đạt chưa tốt, nên điểm thành phần có thể thấp hơn số điểm tối đa tương ứng một chút.
+
+Codex được sử dụng trong bài nhằm mục đích kiểm tra thiếu sót trong quá trình code thủ công file `template.py`. Codex cũng đồng thời gợi ý cách điền báo cáo bằng 1 loạt các câu hỏi cho từng phần, nhưng không viết hộ.
 
 ## 7. Tài liệu tham khảo
 
-Liệt kê nguồn và phần tham khảo, hoặc ghi không dùng nguồn ngoài.
+_Liệt kê nguồn và phần tham khảo, hoặc ghi không dùng nguồn ngoài._
+
+Không dùng nguồn ngoài.
