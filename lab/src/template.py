@@ -383,7 +383,7 @@ def run_hash_keyed_reembed_drill() -> Dict[str, Any]:
 # MILESTONE 5 (Core · 10m): Partition Pruning (bucket + truncate)
 # =============================================================================
 def run_partition_pruning_drill(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """TODO 6: Create a partitioned table with `bucket(4, depot_id)` and `truncate(2, region)`,
+    """DONE 6: Create a partitioned table with `bucket(4, depot_id)` and `truncate(2, region)`,
     append each document's chunks into separate data files by depot/region, and verify
     `explain_pruning(region_prefix='HN', depot_id='HN-CG')` skips non-matching files (`files_pruned >= 2`).
     """
@@ -426,7 +426,7 @@ def run_partition_pruning_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
 # STRETCH S1 (Bonus / Integrated): Iceberg v2 -> v3 Upgrade Drill (Puffin DV + _row_id)
 # =============================================================================
 def run_v2_to_v3_upgrade_drill(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """TODO 7: Start with a format-version=2 table, commit snap_v2, upgrade to format-version=3,
+    """NOT DONE 7: Start with a format-version=2 table, commit snap_v2, upgrade to format-version=3,
     perform a logical delete (writing a JSON sidecar simulating a deletion vector) creating snap_v3,
     and verify Time Travel works across BOTH v2 and v3 snapshots.
     """
