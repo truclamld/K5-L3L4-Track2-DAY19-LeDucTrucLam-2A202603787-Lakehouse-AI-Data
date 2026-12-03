@@ -41,11 +41,19 @@ def build_run_manifest(
     prompt_version: str = "ops-assistant-v2.3",
     index_version: str = "cosine-mrl64-v1",
 ) -> Dict[str, Any]:
-    """TODO 1: Construct the reproducibility contract JSON object pinning
+    """DONE 1: Construct the reproducibility contract JSON object pinning
     snapshot_id alongside model_id, dimension, prompt_version, and index_version.
     """
     _ = (run_id, table_name, snapshot_id, model_id, dimension, prompt_version, index_version)
-    return {}
+    return {
+        "run_id": run_id,
+        "table_name": table_name,
+        "snapshot_id": snapshot_id,
+        "model_id": model_id,
+        "dimension": dimension,
+        "prompt_version": prompt_version,
+        "index_version": index_version,
+    }
 
 
 def run_time_travel_proof(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
@@ -73,15 +81,73 @@ def run_time_travel_proof(warehouse_dir: Optional[Path] = None) -> Dict[str, Any
         - read_did_not_rollback: bool
     """
     _ = warehouse_dir
+
+    #1. Create LocalIcebergCatalog(base_dir) and table 'logix.policy_chunks'.
+    base_dir = Path(warehouse_dir) if warehouse_dir else Path(tempfile.mkdtemp())
+
+    catalog = LocalIcebergCatalog(base_dir)
+    table = catalog.create_table("logix.policy_chunks", format_version=2)
+
+    #2. Load `raw-data/logix_corpus_v1.json` (attach chunk_hash to each chunk) and append -> snap_v1.
+    v1_path = RAW_DATA_DIR / "logix_corpus_v1.json"
+
+    with open(v1_path, encoding="utf-8") as f:
+        v1_rows = json.load(f)
+
+    for row in v1_rows:
+        row["chunk_hash"] = compute_chunk_hash(row["text"])
+
+    snap_v1, _ = table.append_rows(v1_rows)
+
+    #3. Build & write `run_manifest.json` inside `base_dir` pinning `snap_v1`.
+    manifest = build_run_manifest("run-20261202-1610-001", "logix.policy_chunks", snap_v1)
+    manifest_path = base_dir / "run_manifest.json"
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        f.write(json.dumps(manifest))
+
+    #4. Load `raw-data/logix_corpus_v2_update.json` (POL-COD-01 updated 1.5% -> 2.0%), commit via `table.replace_rows_by_key(...)` -> snap_v2.
+    v2_path = RAW_DATA_DIR / "logix_corpus_v2_update.json"
+
+    with open(v2_path, encoding="utf-8") as f:
+        v2_rows = json.load(f)
+
+    for row in v2_rows:
+        row["chunk_hash"] = compute_chunk_hash(row["text"])
+
+    snap_v2 = table.replace_rows_by_key(v2_rows, key_field="chunk_id")
+
+    #5. Reload `run_manifest.json` from disk and Time-Travel read `table.read_rows(snapshot_id=manifest['snapshot_id'])`.
+    with open(manifest_path, encoding="utf-8") as f:
+        load_manifest = json.load(f)
+
+    historical_rows = table.read_rows(snapshot_id=load_manifest["snapshot_id"])
+
+    #6. Also read latest rows `table.read_rows()` and confirm `table.current_snapshot_id == snap_v2` (proving Time Travel read does NOT rollback the table!).
+    latest_rows = table.read_rows()
+    current_snapshot_after_time_travel = table.current_snapshot_id
+
+    historical_cod_text = ""
+    latest_cod_text = ""
+
+    for row in historical_rows:
+        if row["chunk_id"] == "CHUNK-COD-01A":
+            historical_cod_text = row["text"]
+            break
+
+    for row in latest_rows:
+        if row["chunk_id"] == "CHUNK-COD-01A":
+            latest_cod_text = row["text"]
+            break
+
     return {
-        "manifest_path": "",
-        "snap_v1": 0,
-        "snap_v2": 0,
-        "current_snapshot_after_time_travel": -1,
-        "historical_cod_text": "",
-        "latest_cod_text": "",
-        "historical_chunk_hashes": [],
-        "read_did_not_rollback": False,
+        "manifest_path": str(manifest_path),
+        "snap_v1": snap_v1,
+        "snap_v2": snap_v2,
+        "current_snapshot_after_time_travel": current_snapshot_after_time_travel,
+        "historical_cod_text": historical_cod_text,
+        "latest_cod_text": latest_cod_text,
+        "historical_chunk_hashes": [row["chunk_hash"] for row in historical_rows],
+        "read_did_not_rollback": table.current_snapshot_id == snap_v2,
     }
 
 
